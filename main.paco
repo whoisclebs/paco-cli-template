@@ -1,0 +1,22 @@
+module my_project;
+
+use github.com/pacolang/cli;
+use stdlib::string;
+
+fn main() {
+    print(greeting(&app().parse_env()));
+}
+
+/// The command line. `parse_env` answers `--help`, `--version` and wrong usage by itself.
+fn app() -> cli::Command {
+    cli::Command::new("my-project")
+        .about("Greets people")
+        .version("0.0.0") // x-release-please-version
+        .flag(cli::Flag::switch("loud").help("Greet in capital letters"))
+        .arg(cli::Arg::required("NAME").help("Who to greet"))
+}
+
+fn greeting(matches: &cli::Matches) -> string {
+    let text = "Hello, " + *matches.value("NAME").unwrap_or(&"world") + "!";
+    if matches.has("loud") { text.to_upper() } else { text }
+}

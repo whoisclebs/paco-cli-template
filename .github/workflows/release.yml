@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    name: Release Please
+    # scripts/github-settings.sh sets this variable, with the permission that the job needs.
+    if: vars.RELEASES == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        id: release
+
+  binaries:
+    name: Binary (${{ matrix.target }})
+    needs: [release]
+    if: needs.release.outputs.created == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu.tar.gz }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu.tar.gz }
+          - { os: macos-latest, target: aarch64-apple-darwin.tar.gz }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc.zip }
+    env:
+      PACO_VERSION: 0.1.0-rc.1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+          persist-credentials: false
+      - name: Install Paco
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: paco-${{ env.PACO_VERSION }}-${{ matrix.target }}
+        run: |
+          mkdir "$RUNNER_TEMP/paco" && cd "$RUNNER_TEMP/paco"
+          gh release download "v$PACO_VERSION" --repo pacolang/paco --pattern "$ARCHIVE" --pattern SHA256SUMS
+          grep -F "  $ARCHIVE" SHA256SUMS > expected
+          if command -v sha256sum > /dev/null; then sha256sum -c expected; else shasum -a 256 -c expected; fi
+          case $ARCHIVE in *.zip) 7z x -bso0 "$ARCHIVE" ;; *) tar -xzf "$ARCHIVE" ;; esac
+          bin="$PWD/${ARCHIVE%.tar.gz}"
+          bin="${bin%.zip}/bin"
+          if command -v cygpath > /dev/null; then bin=$(cygpath -w "$bin"); fi
+          echo "$bin" >> "$GITHUB_PATH"
+      - run: paco get && paco build --release
+      - name: Attach the archive and its checksum to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          archive="my-project-$TAG-$TARGET"
+          case $TARGET in
+            *.zip)
+              mv main.exe my-project.exe
+              7z a -bso0 "$archive" my-project.exe README.md LICENSE
+              ;;
+            *)
+              mv main my-project
+              tar -czf "$archive" my-project README.md LICENSE
+              ;;
+          esac
+          if command -v sha256sum > /dev/null; then sha256sum "$archive"; else shasum -a 256 "$archive"; fi > "$archive.sha256"
+          gh release upload "$TAG" "$archive" "$archive.sha256"

@@ -1,0 +1,27 @@
+module my_project;
+
+use github.com/pacolang/cli;
+use stdlib::string;
+use stdlib::test;
+
+fn run(line: string) -> string {
+    let args = line.split(&" ").map(|word| word.clone()).collect<Vec<string>>();
+    match app().parse(&args) {
+        Ok(matches) => greeting(&matches),
+        Err(stop) => stop.text,
+    }
+}
+
+#[test]
+fn greets() {
+    test::assert_eq(run("Ada"), "Hello, Ada!");
+    test::assert_eq(run("--loud Ada"), "HELLO, ADA!");
+}
+
+#[test]
+fn explains_wrong_usage() {
+    match app().parse(&Vec::new()) {
+        Ok(_) => panic("a name is required"),
+        Err(stop) => test::assert_eq(stop.code, 2),
+    }
+}
